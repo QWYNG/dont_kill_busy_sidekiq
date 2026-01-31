@@ -1,8 +1,11 @@
-#!/bin/bash -e
+#!/bin/bash
+# entrypoint.sh
+set -e
 
-# If running the rails server then create or migrate existing database
-if [ "${@: -2:1}" == "./bin/rails" ] && [ "${@: -1:1}" == "server" ]; then
-  ./bin/rails db:prepare
+if [ "$SERVER_TYPE" = "worker" ]; then
+  echo "Starting Sidekiq worker..."
+  exec bundle exec sidekiq -C config/sidekiq.yml
+else
+  echo "Starting Rails server..."
+  exec bundle exec rails server -b 0.0.0.0 -p $PORT
 fi
-
-exec "${@}"
