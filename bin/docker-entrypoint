@@ -1,11 +1,27 @@
 #!/bin/bash
-# entrypoint.sh
 set -e
 
+echo "=== docker-entrypoint started ==="
+echo "SERVER_TYPE=$SERVER_TYPE"
+echo "PORT=$PORT"
+
 if [ "$SERVER_TYPE" = "worker" ]; then
+  echo "Starting health check server..."
+  ruby /app/health_check_server.rb 2>&1 &
+  HEALTH_PID=$!
+  echo "Health check server PID: $HEALTH_PID"
+
+  sleep 2
+
+  if kill -0 $HEALTH_PID 2>/dev/null; then
+    echo "Health check server is running"
+  else
+    echo "ERROR: Health check server died!"
+    exit 1
+  fi
+
   echo "Starting Sidekiq worker..."
-  exec bundle exec sidekiq -C config/sidekiq.yml
+  bundle exec sidekiq -C config/sidekiq.yml
 else
-  echo "Starting Rails server..."
-  exec bundle exec rails server -b 0.0.0.0 -p $PORT
+  exec "${@}"
 fi
