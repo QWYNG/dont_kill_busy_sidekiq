@@ -1,0 +1,7 @@
+# config/sidekiq_scheduler.yml
+cleanup_old_revisions:
+  every: '30s'
+  class: CleanupOldRevisionsJob
+  args: [false]
+  queue: default
+  description: '古いリビジョンのクリーンアップ'
