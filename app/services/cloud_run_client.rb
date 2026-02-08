@@ -7,7 +7,7 @@ class CloudRunClient
 
   def initialize(
     project_id: ENV['GOOGLE_CLOUD_PROJECT'],
-    service_name: ENV['K_SERVICE'] || 'practice-worker',
+    service_name: ENV['CLOUD_RUN_SERVICE'] || ENV['K_SERVICE'] || 'practice-worker',
     region: ENV['CLOUD_RUN_REGION'] || 'asia-northeast1'
   )
     @service_name = service_name
@@ -17,15 +17,16 @@ class CloudRunClient
     @services_client = Google::Cloud::Run::V2::Services::Client.new
   end
 
-  # 全リビジョンを取得（新しい順）
-  def list_revisions
-    response = @revisions_client.list_revisions(parent: @service_path)
-    response.map do |rev|
-      {
-        name: rev.name.split('/').last,
-        create_time: rev.create_time.to_time
-      }
-    end.sort_by { |r| -r[:create_time].to_i }
+  # 特定のリビジョン情報を個別取得（軽量な操作）
+  def get_revision(revision_name)
+    revision_path = "#{@service_path}/revisions/#{revision_name}"
+    rev = @revisions_client.get_revision(name: revision_path)
+    {
+      name: rev.name.split('/').last,
+      create_time: rev.create_time.to_time
+    }
+  rescue Google::Cloud::NotFoundError
+    nil
   end
 
   # タグ付きリビジョン名の一覧を取得

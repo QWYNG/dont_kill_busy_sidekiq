@@ -15,50 +15,67 @@ class OldRevisionCleaner
       return Result.new(checked: 0, cleaned: 0, skipped: 0)
     end
 
-    revisions = @cloud_run.list_revisions
-    my_info = revisions.find { |r| r[:name] == @my_revision }
+    # タグ付きリビジョンだけを取得（軽量な操作）
+    tagged = @cloud_run.tagged_revisions
 
+    if tagged.empty?
+      log "タグ付きリビジョンなし → スキップ"
+      return Result.new(checked: 0, cleaned: 0, skipped: 0)
+    end
+
+    # 自分のリビジョン情報だけを個別取得
+    my_info = @cloud_run.get_revision(@my_revision)
     unless my_info
-      log "⚠️ 自分のリビジョン #{@my_revision} がリスト内に見つかりません"
+      log "⚠️ 自分のリビジョン #{@my_revision} が見つかりません"
       return Result.new(checked: 0, cleaned: 0, skipped: 0)
     end
 
     log "自分: #{@my_revision} (#{my_info[:create_time].iso8601})"
 
-    # 自分より古い全てのリビジョンを対象にする（連続デプロイ対策）
-    old_revisions = revisions.select { |r| r[:create_time] < my_info[:create_time] }
-    tagged = @cloud_run.tagged_revisions
-
     checked = 0
     cleaned = 0
     skipped = 0
 
-    old_revisions.each do |rev|
-      checked += 1
-      tag_info = tagged.find { |t| t[:revision] == rev[:name] }
+    # タグ付きリビジョンだけをループ（リビジョン履歴全体は取得しない）
+    tagged.each do |tag_info|
+      rev_name = tag_info[:revision]
 
-      unless tag_info
-        log "#{rev[:name]}: タグなし（既に管理外）→ スキップ"
+      # 自分自身は除外
+      next if rev_name == @my_revision
+
+      checked += 1
+
+      # このリビジョンの情報を個別に取得
+      rev_info = @cloud_run.get_revision(rev_name)
+      unless rev_info
+        log "#{rev_name}: リビジョン情報が取得できません → タグ削除を試行"
+        cleaned += 1 if remove_tag(tag_info[:tag], rev_name)
+        next
+      end
+
+      # 自分より新しいリビジョンにタグが付いている場合はスキップ（連続デプロイ対策）
+      if rev_info[:create_time] >= my_info[:create_time]
+        log "#{rev_name}: 自分より新しい世代 → スキップ"
         skipped += 1
         next
       end
 
-      process = find_sidekiq_process(rev[:name])
+      process = find_sidekiq_process(rev_name)
 
       unless process
-        log "#{rev[:name]}: Sidekiq プロセスなし（既に停止済み？）→ タグ削除を試行"
-        cleaned += 1 if remove_tag(tag_info[:tag], rev[:name])
+        log "#{rev_name}: Sidekiq プロセスなし（既に停止済み？）→ タグ削除を試行"
+        cleaned += 1 if remove_tag(tag_info[:tag], rev_name)
         next
       end
 
       quiet = process['quiet']
       busy = process['busy']
-      log "#{rev[:name]}: quiet=#{quiet}, busy=#{busy}"
+      log "#{rev_name}: quiet=#{quiet}, busy=#{busy}"
 
       if quiet && busy == 0
-        cleaned += 1 if remove_tag(tag_info[:tag], rev[:name])
+        cleaned += 1 if remove_tag(tag_info[:tag], rev_name)
       else
-        log "#{rev[:name]}: まだ停止できません（quiet=#{quiet}, busy=#{busy}）"
+        log "#{rev_name}: まだ停止できません（quiet=#{quiet}, busy=#{busy}）"
         skipped += 1
       end
     end
